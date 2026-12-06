@@ -1,0 +1,20 @@
+# Data and model artefacts live in Google Drive, never in the repo
+data/
+models/
+outputs/
+*.crfsuite
+*.zip
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.env
+
+# Notebooks
+.ipynb_checkpoints/
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
