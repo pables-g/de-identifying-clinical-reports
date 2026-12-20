@@ -51,6 +51,20 @@ def window_starts(n: int, size: int, stride: int) -> list[int]:
     return starts
 
 
+def check_word_start(tokenizer) -> None:
+    """Every word must start with exactly one word-initial marker (``Ġ``), as in pretraining.
+
+    Words are passed with a leading space, so this holds whether or not the tokenizer
+    honours ``add_prefix_space`` (transformers 5 no longer patches it into the backend
+    after loading); byte-level BPE only adds a prefix space when there is none.
+    """
+    words = [" de", " el"]  # each is one token, Ġde / Ġel, in any Spanish byte-level vocabulary
+    batch = tokenizer(words, is_split_into_words=True, add_special_tokens=False)
+    pieces = tokenizer.convert_ids_to_tokens(batch["input_ids"])
+    if pieces != ["Ġde", "Ġel"]:
+        raise ValueError(f"expected ['Ġde', 'Ġel'] from pre-split words, got {pieces}")
+
+
 def encode_docs(
     docs: list[Document],
     tokenizer,
@@ -67,12 +81,18 @@ def encode_docs(
     if not tokenizer.is_fast:
         raise ValueError("a fast tokenizer is needed (word_ids)")
     tokens = [tokenize(d.text) for d in docs]
+    check_word_start(tokenizer)
     batch = tokenizer(
-        [[t.text for t in toks] for toks in tokens],
+        [[" " + t.text for t in toks] for toks in tokens],
         is_split_into_words=True,
         add_special_tokens=False,
     )
-    size = max_length - tokenizer.num_special_tokens_to_add(pair=False)
+    # Windows are built by hand as <s> + subwords + </s> (transformers 5 dropped
+    # build_inputs_with_special_tokens).
+    cls_id, sep_id = tokenizer.cls_token_id, tokenizer.sep_token_id
+    if cls_id is None or sep_id is None:
+        raise ValueError("the tokenizer needs cls and sep tokens (<s>, </s>)")
+    size = max_length - 2
     enc = Encoded(tokens, [], [], [], [], [], [])
 
     for d, (doc, toks) in enumerate(zip(docs, tokens)):
@@ -95,9 +115,7 @@ def encode_docs(
 
         for s in window_starts(len(ids), size, stride):
             chunk = ids[s:s + size]
-            input_ids = tokenizer.build_inputs_with_special_tokens(chunk)
-            if input_ids[CONTENT_OFFSET:CONTENT_OFFSET + len(chunk)] != chunk:
-                raise ValueError("unexpected special-token layout; expected <s> subwords </s>")
+            input_ids = [cls_id, *chunk, sep_id]
             window = {"input_ids": input_ids, "attention_mask": [1] * len(input_ids)}
             if sub_labels is not None:
                 tail = len(input_ids) - CONTENT_OFFSET - len(chunk)
