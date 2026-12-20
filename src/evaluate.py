@@ -10,13 +10,16 @@ strict
 span
     Exact boundaries, type ignored (MEDDOCAN subtrack 2, strict).
 leak
-    A gold entity *leaks* if any of its non-whitespace characters is not covered
-    by some predicted span, whatever the predicted type or boundaries. Masking
-    "Juan" and "Pérez" separately still hides "Juan Pérez"; masking only "Juan"
-    leaks it. ``leak_free_docs`` is the share of documents with no leak at all.
-overmask
-    Share of non-PHI, non-whitespace characters that get masked: the price paid
-    in readability for chasing recall.
+    A gold entity *leaks* if any of its letters or digits is not covered by some
+    predicted span, whatever the predicted type or boundaries. Masking "Juan" and
+    "Pérez" separately still hides "Juan Pérez"; masking only "Juan" leaks it.
+    Punctuation and whitespace are ignored: "670.97.10.26" with every number masked
+    but the dots left visible reveals nothing. ``leak_free_docs`` is the share of
+    documents with no leak at all.
+char_recall, overmask
+    Character-level coverage, also counted on letters and digits only: the share of
+    PHI characters that get masked, and the share of non-PHI characters that get
+    masked (the price paid in readability for chasing recall).
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ from __future__ import annotations
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Iterable, Mapping
+from typing import Callable, Iterable, Mapping
 
 import numpy as np
 import pandas as pd
@@ -63,8 +66,9 @@ def _mask(n: int, spans: Iterable[Span]) -> bytearray:
 
 
 def _leaks(text: str, pred_mask: bytearray, entity: Entity) -> bool:
+    """True if a letter or digit of the entity is left uncovered."""
     return any(
-        not pred_mask[i] and not text[i].isspace() for i in range(entity.start, entity.end)
+        not pred_mask[i] and text[i].isalnum() for i in range(entity.start, entity.end)
     )
 
 
@@ -104,7 +108,7 @@ def evaluate(docs: list[Document], preds: Predictions) -> dict:
         c["leak_free_docs"] += doc_leaks == 0
 
         for i, ch in enumerate(doc.text):
-            if ch.isspace():
+            if not ch.isalnum():
                 continue
             if gold_mask[i]:
                 c["phi_chars"] += 1
@@ -131,6 +135,61 @@ def evaluate(docs: list[Document], preds: Predictions) -> dict:
         "char_recall": c["phi_covered"] / c["phi_chars"] if c["phi_chars"] else 0.0,
         "overmask": c["other_masked"] / c["other_chars"] if c["other_chars"] else 0.0,
     }
+
+
+MAX_OVERMASK = 0.01  # over-masking budget for every model's high-recall operating point
+
+
+def pick_threshold(
+    metrics_at: Callable[[float], dict],
+    max_overmask: float = MAX_OVERMASK,
+    lo: float = 0.5,
+    hi: float = 1.0,
+    iterations: int = 25,
+) -> tuple[float | None, dict | None]:
+    """High-recall operating point: the lowest leak rate with over-masking <= ``max_overmask``.
+
+    ``metrics_at(th)`` must return ``evaluate()`` for decoding in which a token stays
+    ``O`` only if P(O) >= ``th``. Raising ``th`` can only add masked tokens, so coverage
+    grows with it: over-masking never falls and leaks never rise. Hence, by bisection:
+
+    1. the largest threshold within the budget is the one with the fewest leaks;
+    2. among thresholds with that same number of leaked entities, the smallest is kept:
+       the same protection for the least extra masking.
+
+    Returns ``(threshold, metrics)``, or ``(None, None)`` if even ``lo`` is over budget.
+    """
+    cache: dict[float, dict] = {}
+
+    def at(th: float) -> dict:
+        if th not in cache:
+            cache[th] = metrics_at(th)
+        return cache[th]
+
+    if at(lo)["overmask"] > max_overmask:
+        return None, None
+    if at(hi)["overmask"] <= max_overmask:
+        top = hi
+    else:
+        top, over = lo, hi
+        for _ in range(iterations):
+            mid = (top + over) / 2
+            if at(mid)["overmask"] <= max_overmask:
+                top = mid
+            else:
+                over = mid
+
+    fewest = at(top)["leaked_entities"]
+    if at(lo)["leaked_entities"] <= fewest:
+        return lo, at(lo)
+    below, best = lo, top
+    for _ in range(iterations):
+        mid = (below + best) / 2
+        if at(mid)["leaked_entities"] <= fewest:
+            best = mid
+        else:
+            below = mid
+    return best, at(best)
 
 
 def per_type(docs: list[Document], preds: Predictions) -> pd.DataFrame:
