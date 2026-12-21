@@ -167,18 +167,40 @@ def chat(messages: list[dict], schema: dict, model: str, options: dict,
     }
 
 
+def _complete_items(content: str) -> list:
+    """The items an answer cut off by ``num_predict`` finished before the cut."""
+    m = re.search(r'"entities"\s*:\s*\[', content)
+    if not m:
+        return []
+    decoder, i, items = json.JSONDecoder(), m.end(), []
+    while True:
+        while i < len(content) and content[i] in " \t\r\n,":
+            i += 1
+        try:
+            item, i = decoder.raw_decode(content, i)
+        except json.JSONDecodeError:
+            return items
+        items.append(item)
+
+
 def parse_entities(content: str) -> tuple[list[tuple[str, str]], bool]:
-    """``(fragments, ok)``: the ``(text, label)`` items, and whether the JSON was valid."""
+    """``(fragments, ok)``: the ``(text, label)`` items, and whether the JSON was valid.
+
+    Invalid JSON (an answer cut off mid-list) still yields the items completed before the cut.
+    """
+    ok = True
     try:
         items = json.loads(content)["entities"]
     except (json.JSONDecodeError, KeyError, TypeError):
+        items, ok = _complete_items(content), False
+    if not isinstance(items, list):
         return [], False
     out = []
     for it in items:
         if isinstance(it, dict) and isinstance(it.get("text"), str) and isinstance(it.get("label"), str):
             if it["text"].strip():
                 out.append((it["text"].strip(), it["label"]))
-    return out, True
+    return out, ok
 
 
 # ---------------------------------------------------------------------------
