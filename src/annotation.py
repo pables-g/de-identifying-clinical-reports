@@ -1,4 +1,4 @@
-"""Hand classification of leaks: a sheet to fill in, and the code to read it back.
+"""Leak-by-leak classification: a sheet to fill in, and the code to read it back.
 
 The sheet is an ``.xlsx`` file, which Google Sheets edits in place from Drive. One row
 is one thing left visible in one report. If two models leave the same thing visible,
