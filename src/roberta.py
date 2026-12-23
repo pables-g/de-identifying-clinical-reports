@@ -16,6 +16,7 @@ output follows the common contract.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Callable
 
 import numpy as np
 
@@ -71,16 +72,18 @@ def encode_docs(
     label2id: dict[str, int] | None = None,
     max_length: int = MAX_LENGTH,
     stride: int = STRIDE,
+    split_words: Callable[[str], list[Token]] = tokenize,
 ) -> Encoded:
     """Tokenize documents into overlapping windows; with ``label2id``, add word labels.
 
     The tokenizer must be a fast RoBERTa tokenizer loaded with ``add_prefix_space=True``.
     Whole documents are tokenized without truncation and cut into windows here, so the
     one-off warning about sequences longer than the model maximum can be ignored.
+    ``split_words`` changes the word segmentation, for a model trained on another one.
     """
     if not tokenizer.is_fast:
         raise ValueError("a fast tokenizer is needed (word_ids)")
-    tokens = [tokenize(d.text) for d in docs]
+    tokens = [split_words(d.text) for d in docs]
     check_word_start(tokenizer)
     batch = tokenizer(
         [[" " + t.text for t in toks] for toks in tokens],

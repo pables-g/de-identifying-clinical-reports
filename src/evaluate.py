@@ -84,11 +84,12 @@ def _prf(tp: int, n_pred: int, n_gold: int) -> tuple[float, float, float]:
 # ---------------------------------------------------------------------------
 
 
-def evaluate(docs: list[Document], preds: Predictions) -> dict:
-    """Corpus-level metrics. See the module docstring for definitions."""
+def _doc_counts(docs: list[Document], preds: Predictions) -> list[Counter]:
+    """Raw counts per document. They add up, so any set of documents can be scored from them."""
     preds = _clean(docs, preds)
-    c = Counter()
+    out = []
     for doc in docs:
+        c = Counter(docs=1)
         gold, pred = set(doc.spans), preds[doc.doc_id]
         c["gold"] += len(gold)
         c["pred"] += len(pred)
@@ -116,11 +117,16 @@ def evaluate(docs: list[Document], preds: Predictions) -> dict:
             else:
                 c["other_chars"] += 1
                 c["other_masked"] += pred_mask[i]
+        out.append(c)
+    return out
 
+
+def _summary(c: Mapping[str, int]) -> dict:
+    """Metrics from summed counts."""
     sp, sr, sf = _prf(c["tp"], c["pred"], c["gold"])
     up, ur, uf = _prf(c["tp_untyped"], c["pred_untyped"], c["gold_untyped"])
     return {
-        "n_docs": len(docs),
+        "n_docs": int(c["docs"]),
         "n_gold": c["gold"],
         "n_pred": c["pred"],
         "strict_precision": sp,
@@ -131,10 +137,45 @@ def evaluate(docs: list[Document], preds: Predictions) -> dict:
         "span_f1": uf,
         "leaked_entities": c["leaked"],
         "leak_rate": c["leaked"] / c["entities"] if c["entities"] else 0.0,
-        "leak_free_docs": c["leak_free_docs"] / len(docs) if docs else 0.0,
+        "leak_free_docs": c["leak_free_docs"] / c["docs"] if c["docs"] else 0.0,
         "char_recall": c["phi_covered"] / c["phi_chars"] if c["phi_chars"] else 0.0,
         "overmask": c["other_masked"] / c["other_chars"] if c["other_chars"] else 0.0,
     }
+
+
+def evaluate(docs: list[Document], preds: Predictions) -> dict:
+    """Corpus-level metrics. See the module docstring for definitions."""
+    total = Counter()
+    for c in _doc_counts(docs, preds):
+        total.update(c)
+    return _summary(total)
+
+
+def bootstrap(
+    docs: list[Document],
+    models: Mapping[str, Predictions],
+    metrics: Iterable[str],
+    n_boot: int = 2000,
+    seed: int = 0,
+) -> pd.DataFrame:
+    """Metrics on ``n_boot`` resamples of the documents, with columns ``(model, metric)``.
+
+    Whole documents are drawn with replacement, because the entities of one report are
+    not independent. Every model is scored on the same resamples, so subtracting two
+    columns gives a paired comparison. The spread covers the choice of test documents
+    only, not the randomness of training.
+    """
+    metrics = list(metrics)
+    weights = np.random.default_rng(seed).multinomial(len(docs), [1 / len(docs)] * len(docs), size=n_boot)
+    columns = {}
+    for name, preds in models.items():
+        counts = pd.DataFrame(_doc_counts(docs, preds)).fillna(0).astype(int)
+        totals = weights @ counts.to_numpy()
+        # Counter: a count that never occurs reads as 0
+        scores = [_summary(Counter(dict(zip(counts.columns, row)))) for row in totals.tolist()]
+        for m in metrics:
+            columns[(name, m)] = [sc[m] for sc in scores]
+    return pd.DataFrame(columns)
 
 
 MAX_OVERMASK = 0.01  # over-masking budget for every model's high-recall operating point
@@ -237,6 +278,11 @@ def _context(text: str, start: int, end: int, width: int) -> str:
     return f"{left}[[{text[start:end]}]]{right}".replace("\n", "⏎")
 
 
+def _visible(text: str, pred_mask: bytearray, start: int, end: int) -> str:
+    """The entity as a reader of the masked report would see it: ``██ de ██ ████``."""
+    return "".join("█" if pred_mask[i] and text[i].isalnum() else text[i] for i in range(start, end))
+
+
 def error_cases(docs: list[Document], preds: Predictions, width: int = 40) -> pd.DataFrame:
     """One row per error, for manual analysis.
 
@@ -245,7 +291,8 @@ def error_cases(docs: list[Document], preds: Predictions, width: int = 40) -> pd
         ``type``     a prediction has the same boundaries but another type;
         ``boundary`` overlapping prediction(s) with different boundaries;
         ``spurious`` prediction that overlaps no gold entity.
-    ``leaked`` says whether the gold entity leaks under the coverage definition.
+    ``leaked`` says whether the gold entity leaks under the coverage definition, and
+    ``visible`` shows what is left of it after masking.
     """
     preds = _clean(docs, preds)
     rows = []
@@ -260,12 +307,15 @@ def error_cases(docs: list[Document], preds: Predictions, width: int = 40) -> pd
             shown = same_bounds or overlapping
             rows.append({
                 "doc_id": doc.doc_id,
+                "start": s,
+                "end": e,
                 "kind": kind,
                 "gold_label": label,
                 "gold_text": doc.text[s:e],
                 "pred_label": " | ".join(p[2] for p in shown),
                 "pred_text": " | ".join(doc.text[p[0]:p[1]] for p in shown),
                 "leaked": _leaks(doc.text, pred_mask, Entity(s, e, label, doc.text[s:e])),
+                "visible": _visible(doc.text, pred_mask, s, e),
                 "context": _context(doc.text, s, e, width),
             })
         for p in sorted(pred - gold):
@@ -274,17 +324,21 @@ def error_cases(docs: list[Document], preds: Predictions, width: int = 40) -> pd
                 continue  # already reported as a type or boundary error
             rows.append({
                 "doc_id": doc.doc_id,
+                "start": s,
+                "end": e,
                 "kind": "spurious",
                 "gold_label": "",
                 "gold_text": "",
                 "pred_label": label,
                 "pred_text": doc.text[s:e],
                 "leaked": False,
+                "visible": "",
                 "context": _context(doc.text, s, e, width),
             })
     return pd.DataFrame(
         rows,
-        columns=["doc_id", "kind", "gold_label", "gold_text", "pred_label", "pred_text", "leaked", "context"],
+        columns=["doc_id", "start", "end", "kind", "gold_label", "gold_text", "pred_label", "pred_text",
+                 "leaked", "visible", "context"],
     )
 
 
