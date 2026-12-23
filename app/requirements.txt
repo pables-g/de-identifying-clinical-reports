@@ -1,0 +1,4 @@
+# Gradio itself is installed by the Space (sdk_version in README.md)
+Faker>=40,<41
+torch==2.13.0
+transformers>=5,<6

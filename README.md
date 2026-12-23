@@ -83,6 +83,7 @@ Everything runs on Google Colab, with data, models and predictions stored in you
 | [`03_roberta`](notebooks/03_roberta.ipynb) | Fine-tunes RoBERTa (about 7 min of training) | T4 GPU |
 | [`04_llm`](notebooks/04_llm.ipynb) | Runs the local LLM (about 1.5 h per split) | T4 GPU |
 | [`05_evaluation`](notebooks/05_evaluation.ipynb) | Scores test, compares the models and studies the leaks | T4 the first time, then CPU |
+| [`06_publish`](notebooks/06_publish.ipynb) | Tries the demo and, if you choose to, publishes it with the model on Hugging Face | CPU |
 
 3. Notebooks 02–04 are saved with `PREDICT_TEST = True`, so they also write the test predictions that notebook 05 needs. If you change a model, set it to `False` until its settings are final.
 
@@ -96,8 +97,10 @@ If the repository is private, add a GitHub token to Colab as a secret called `GI
 │   ├── llm.py          # prompt, JSON schema and locating the answers in the text
 │   ├── reference.py    # published BSC model
 │   ├── evaluate.py     # metrics, thresholds and bootstrap, shared by all models
-│   └── annotation.py   # sheet for classifying the leaks
-├── notebooks/          # 01 to 05, with their outputs
+│   ├── annotation.py   # sheet for classifying the leaks
+│   └── anonymize.py    # tags and consistent made-up values
+├── app/                # Gradio demo, its Space card and the model card
+├── notebooks/          # 01 to 06
 └── docs/               # figure used in this README
 ```
 
