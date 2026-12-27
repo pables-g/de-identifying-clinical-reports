@@ -2,6 +2,8 @@
 
 **For de-identifying Spanish clinical reports, what pays off most: a CRF, a fine-tuned clinical RoBERTa, or a local LLM?**
 
+**[Try the demo](https://huggingface.co/spaces/pables/deidentify-spanish-clinical-reports)** · **[Get the model](https://huggingface.co/pables/roberta-meddocan-deid)**
+
 Hospitals hold years of clinical reports that could feed research, but the reports cannot be shared while they contain names, dates, addresses or ID numbers. Masking them by hand is slow, so the job calls for a model. The two ways a model can fail do not cost the same:
 
 - a **missed entity is a leak**: personal data leaves the hospital;
@@ -37,6 +39,14 @@ This project trains and compares three approaches on the same data, and judges t
 3. **The local LLM does not replace a trained model here.** It leaks over 100 times more than RoBERTa at high recall and is about 1,500 times slower. This is one 7B model with one untuned prompt, not a verdict on every LLM.
 4. **What leaks matters, not only how much.** I also looked at the leaks one by one. Of RoBERTa's 69, 56 say nothing about who the person is (reagent brands, linking words such as *de*), 13 would only help combined with other data, and none identifies anyone alone. In a sample of 30 from the LLM, 28 help to identify someone.
 5. **A published model is still hard to beat.** With default settings the BSC reference leaks less than my RoBERTa. At high recall there is no clear difference.
+
+## Try it
+
+The [demo](https://huggingface.co/spaces/pables/deidentify-spanish-clinical-reports) finds the personal data in a report, highlights it and masks it, with tags (`[NOMBRE]`) or with made-up values that stay consistent within the report. It has two invented reports to start with. **Do not paste real patient data**: it is a public demo.
+
+It opens in the high-recall setting, so it also masks some ordinary words and may give them the wrong tag. That is the price of leaving fewer leaks, and it is easy to compare with the default setting.
+
+The [model](https://huggingface.co/pables/roberta-meddocan-deid) is on the Hugging Face Hub, with its high-recall threshold and an example of how to use it.
 
 ## How a leak is counted
 
@@ -103,11 +113,6 @@ If the repository is private, add a GitHub token to Colab as a secret called `GI
 ├── notebooks/          # 01 to 06
 └── docs/               # figure used in this README
 ```
-
-## Next steps
-
-- An interactive demo that masks a pasted report, with labels (`[NOMBRE]`) or consistent made-up names.
-- The fine-tuned model on the Hugging Face Hub, with its model card.
 
 ## Credits
 
